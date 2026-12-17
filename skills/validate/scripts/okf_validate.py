@@ -369,14 +369,31 @@ def path_status(value: str, base_dir: Path, bundle: Path) -> tuple[str, str]:
         target = locate(bundle / decoded.lstrip("/"))
         if target is None:
             return "external", bare
-        return ("ok" if target.exists() else "missing"), bare
+        return ("ok" if exists_exact(target, root) else "missing"), bare
     target = locate(base_dir / decoded)
     if target is None:
         return "external", bare
-    if target.exists():
+    if exists_exact(target, root):
         return "ok", bare
     from_root = locate(bundle / decoded)
-    return ("root_only" if from_root is not None and from_root.exists() else "missing"), bare
+    return ("root_only" if from_root is not None and exists_exact(from_root, root) else "missing"), bare
+
+
+def exists_exact(path: Path, root: Path) -> bool:
+    """`path.exists()` with case-sensitive names below `root`: paths are
+    case-sensitive (§6), and a case-insensitive filesystem (macOS, Windows) would
+    otherwise accept `orders.md` for `Orders.md`. `path` is inside `root`."""
+    if not path.exists():
+        return False
+    cur = root
+    try:
+        for name in path.relative_to(root).parts:
+            if name not in os.listdir(cur):
+                return False
+            cur = cur / name
+    except OSError:
+        return False
+    return True
 
 
 def names_bundle_path(value: str, base_dir: Path, bundle: Path, legacy: bool) -> bool:
@@ -403,7 +420,7 @@ def names_bundle_path(value: str, base_dir: Path, bundle: Path, legacy: bool) ->
             candidate = (base / decoded).resolve()
         except OSError:
             return False
-        return candidate.is_relative_to(root) and candidate.is_file()
+        return candidate.is_relative_to(root) and candidate.is_file() and exists_exact(candidate, root)
 
     return is_file(base_dir) or (legacy and is_file(bundle))
 

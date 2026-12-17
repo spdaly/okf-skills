@@ -395,6 +395,8 @@ class TestV02Families(TmpBundle):
         base = "generated: { by: human:t }\nstatus: deprecated\n"
         self.assertIn("does not exist", self.only(self.concept(base + "superseded_by: /gone.md\n")))
         self.write("my concept.md", FULL_META)
+        self.write("Orders.md", FULL_META)  # §6: paths are case-sensitive, on any filesystem
+        self.assertIn("does not exist", self.only(self.concept(base + "superseded_by: /orders.md\n")))
         # a URI, a target outside the bundle, and a percent-encoded + fragment one
         for ok in ("https://x/y.md", "../../outside.md", "/my%20concept.md#frag"):
             r = self.concept(base + f"superseded_by: {ok}\n")
