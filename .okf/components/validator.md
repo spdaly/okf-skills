@@ -1,11 +1,11 @@
 ---
 type: Tool
 title: okf_validate.py
-description: Zero-config Python v0.3 conformance checker and v0.1/v0.2→v0.3 migrator (PEP 723 / uv, PyYAML).
+description: Zero-config Python v0.3 conformance checker and v0.1/v0.2→v0.3 migrator (PEP 723 / uv, ruamel.yaml reading YAML 1.2).
 resource: https://github.com/ekar-is/okf-skills/blob/main/skills/validate/scripts/okf_validate.py
 tags: [python, validator, uv]
 status: stable
-generated: { by: "claude/opus-5.5", at: "2026-11-26T00:00:00Z" }
+generated: { by: "claude/opus-5.5", at: "2026-12-17T00:00:00Z" }
 ---
 
 # Overview
@@ -28,7 +28,7 @@ Errors:
   around markdown that YAML reads as empty (a heading) are not flagged. A subdirectory `index.md`
   declaring `okf_version` is named as a nested bundle root, to be validated
   separately.
-* a duplicate key at any level, a value PyYAML cannot build (an impossible date
+* a duplicate key at any level, a value the YAML 1.2 parser cannot build (an impossible date
   such as `2026-02-30`) and runaway nesting are errors.
 * a `## ` heading of a `log.md` that looks like a date in a non-ISO or
   impossible form (`22/05/2026`, `May 22, 2026`, `2026-5-2`, `2026-13-45`): three
@@ -119,7 +119,7 @@ on concepts only:
 * `okf_version` is bumped to 0.3 only when no root-only path field remains in the
   bundle, otherwise the version stays and the leftovers are listed.
 
-The rewrite is **textual**: a PyYAML round-trip would flatten comments, key order
+The rewrite is **textual**: a YAML round-trip would flatten comments, key order
 and quoting across the whole bundle. CRLF endings and a BOM are kept, and a file
 that mixes CRLF and LF is refused. Every rewrite is verified by re-parsing: if
 the result differs from the original in anything but the intended `/` prefixes,

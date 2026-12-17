@@ -52,7 +52,7 @@ make docs      # regenerate docs/*.html; CI fails if the committed pages differ
 
 The scripts are [PEP 723](https://peps.python.org/pep-0723/) inline-metadata
 scripts. Dependabot cannot read them, so dependency bounds (`mcp>=2,<3`,
-`pyyaml>=6,<7`) are bumped by hand. The visualizer's CDN scripts are pinned to
+`ruamel.yaml>=0.18,<0.20`) are bumped by hand. The visualizer's CDN scripts are pinned to
 an exact version with Subresource Integrity: a bump means recomputing the hash
 and running `make docs`. `tests/test_supply_chain.py` enforces both.
 

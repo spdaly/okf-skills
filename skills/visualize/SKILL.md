@@ -27,7 +27,7 @@ uv run "${CLAUDE_SKILL_DIR}/scripts/okf_visualize.py" $ARGUMENTS
 If `uv` is unavailable:
 
 ```bash
-python3 -m pip install --quiet pyyaml && \
+python3 -m pip install --quiet ruamel.yaml && \
 python3 "${CLAUDE_SKILL_DIR}/scripts/okf_visualize.py" $ARGUMENTS
 ```
 
