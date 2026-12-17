@@ -42,6 +42,9 @@ jobs:
 
       - name: End-to-end spawn of the MCP server from .mcp.json over stdio
         run: uv run tests/test_okf_mcp_e2e.py
+
+      - name: Parity — the validator, MCP server and visualizer read bundles alike
+        run: uv run tests/test_conformance_parity.py
       - name: Unit tests — okf_backfill_events extraction
         run: uv run tests/test_okf_backfill_events.py
 

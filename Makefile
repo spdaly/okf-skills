@@ -28,6 +28,7 @@ test:
 	uv run tests/test_okf_validate.py
 	uv run tests/test_okf_mcp.py
 	uv run tests/test_okf_mcp_e2e.py
+	uv run tests/test_conformance_parity.py
 	uv run tests/test_okf_backfill_events.py
 	uv run tests/test_okf_stop_hook.py
 	uv run tests/test_supply_chain.py
