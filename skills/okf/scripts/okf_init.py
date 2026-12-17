@@ -112,7 +112,7 @@ def main() -> int:
 
     validator = Path(__file__).resolve().parents[2] / "validate" / "scripts" / "okf_validate.py"
     print(f"created OKF bundle scaffold at {args.target}")
-    print(f"hint: validate it — uv run {validator} {args.target} --strict (or the validate skill)")
+    print(f"hint: validate it — uv run {validator} {args.target} (or the validate skill)")
     return 0
 
 

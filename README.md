@@ -57,7 +57,7 @@ and validated on every push.
 | MCP server | `uv run servers/okf_mcp.py .okf` | Any MCP host. Bundled with the plugin, nothing to configure there. |
 | Local development | `claude --plugin-dir /path/to/okf-skills` | No marketplace. |
 
-The scripts need [`uv`](https://docs.astral.sh/uv/) (or `python3` with `pyyaml`).
+The scripts need [`uv`](https://docs.astral.sh/uv/) (or `python3` with `ruamel.yaml`).
 One repo serves both layouts: `.claude-plugin/` makes it a marketplace,
 `skills/<name>/SKILL.md` makes it skills.sh-discoverable, and scripts resolve
 through `${CLAUDE_SKILL_DIR}` so they run from either path. The backfill skill
@@ -68,7 +68,7 @@ backfill works from the plugin install only.
 
 | Part | Works on | Needs |
 |---|---|---|
-| validate, visualize | Any OKF bundle, any domain | Python 3.11+ with `uv` (or `pip install pyyaml`) |
+| validate, visualize | Any OKF bundle, any domain | Python 3.11+ with `uv` (or `pip install ruamel.yaml`) |
 | okf skill (author, maintain, consume) | Any domain | A coding agent, written for Claude Code first |
 | backfill | A git repository | Claude Code session history and the plugin's subagents. Claude Code only |
 | Stop hook (enforced upkeep) | A git repository | Claude Code, opt-in via `x-okf-skills-upkeep: enforced` in the root `index.md` |
@@ -101,8 +101,9 @@ missing `title`, `description`, `tags` or `generated`), which is optional and
 not spec. `--migrate` upgrades v0.1 and v0.2 bundles to v0.3 in place:
 
 ```shell
-/okf-skills:validate .okf --strict
-uv run skills/validate/scripts/okf_validate.py .okf --strict      # zero-config
+/okf-skills:validate .okf
+uv run skills/validate/scripts/okf_validate.py .okf               # zero-config
+uv run skills/validate/scripts/okf_validate.py .okf --strict      # warnings fail too
 uv run skills/validate/scripts/okf_validate.py .okf --strict --lint  # plus house style
 uv run skills/validate/scripts/okf_validate.py .okf --max-warnings 5
 ```
