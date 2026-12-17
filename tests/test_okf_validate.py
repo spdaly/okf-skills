@@ -282,6 +282,8 @@ class TestV02Families(TmpBundle):
         self.assertEqual((r.errors, r.warnings), ([], []))
         r = self.concept(good, "Claim.[^nope]\n\n[^nope]: Nope\n")
         self.assertIn("[^nope]", self.only(r))
+        r = self.concept("generated: { by: human:t }\n", "Claim.[^nope]\n\n[^nope]: Nope\n")
+        self.assertIn("[^nope]", self.only(r))  # no `sources` at all: still named
 
     def test_regex_classes_in_code_are_not_footnotes(self):
         # #56: a negated character class in a code span or fence is code, not a

@@ -733,12 +733,12 @@ def check_sources(meta: dict, body: str, rel: str, report: Report) -> None:
                          "provenance in the `sources` frontmatter (Appendix B)")
     srcs = meta.get("sources")
     if is_empty(srcs):
-        return
-    if isinstance(srcs, dict):  # §11.2 rule 2: one item is a list of one
+        srcs = []  # no early return: a footnote with no `sources` still names nothing
+    elif isinstance(srcs, dict):  # §11.2 rule 2: one item is a list of one
         srcs = [srcs]
-    if not isinstance(srcs, list):
+    elif not isinstance(srcs, list):
         report.warn(rel, "§5.1 `sources` must be a list of entries")
-        return
+        srcs = []
     ids = set()
     for i, src in enumerate(srcs):
         if not isinstance(src, dict):
