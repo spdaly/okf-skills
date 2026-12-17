@@ -401,6 +401,8 @@ class TestV02Families(TmpBundle):
         for ok in ("https://x/y.md", "../../outside.md", "/my%20concept.md#frag"):
             r = self.concept(base + f"superseded_by: {ok}\n")
             self.assertEqual((r.errors, r.warnings), ([], []), ok)
+        # §6: a reserved character MUST be percent-encoded, even when the file exists
+        self.assertIn("raw space", self.only(self.concept(base + "superseded_by: /my concept.md\n")))
 
     def test_parameters_must_be_a_list_of_named_typed_entries(self):
         head = ("---\ntype: Attested Computation\ntitle: t\ndescription: d\ntags: [x]\n"

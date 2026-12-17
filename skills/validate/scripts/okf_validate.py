@@ -543,6 +543,9 @@ def check_path_field(where: str, value, path: Path, bundle: Path, rel: str,
         return
     if may_be_opaque and not names_bundle_path(value, path.parent, bundle, legacy):
         return
+    if any(ch.isspace() for ch in value.strip()):
+        report.warn(rel, f"§6 `{where}` `{show(value.strip())}` contains a raw space: a path "
+                         f"field is a URI reference, so percent-encode it (`%20`)")
     status, bare = path_status(value, path.parent, bundle)
     if status in ("external", "ok"):
         return
