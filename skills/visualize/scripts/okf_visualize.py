@@ -422,6 +422,8 @@ def read_sources(meta: dict, path: Path, bundle: Path, ids: set[str], legacy: bo
         if not isinstance(src, dict):
             continue
         raw = src.get("resource")
+        if not scalar_text(raw).strip():
+            continue  # §5.1, §11.2 rule 3: `resource` is required, so the entry is ignored
         resource = raw.strip() if isinstance(raw, str) else ""
         # §5.1: an entry's own `usage_window` overrides the one written once as a
         # sibling of `sources`. A count without its window has no units.

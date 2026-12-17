@@ -317,6 +317,15 @@ class VersionAndResolutionParity(ParityBase):
         with self.subTest(validator="no path warning"):
             self.assertFalse([m for m in self.messages(r, "deep/f.md") if "§6.2" in m])
 
+    def test_a_source_without_resource_is_ignored(self):
+        """§5.1, §11.2 rule 3: `resource` is required, so the page drops the entry
+        and the validator names it."""
+        self.write("c.md", concept("sources:\n  - {id: a, title: A}\n  - {resource: 'https://x'}\n"))
+        r = self.read()
+        self.assertEqual([x["resource"] for x in r.viz["c"]["sources"]], ["https://x"])
+        with self.subTest(validator="missing resource"):
+            self.assertTrue([m for m in self.messages(r, "c.md") if "required `resource`" in m])
+
     def test_top_level_resource_is_a_path_field(self):
         self.write("t.md", concept())
         self.write("s.md", concept("resource: /t.md\n"))
