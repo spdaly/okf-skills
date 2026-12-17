@@ -1,7 +1,7 @@
 {
   "name": "okf-skills",
   "displayName": "okf-skills",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "Independent community toolkit to author, maintain, validate and visualize Open Knowledge Format (OKF) bundles. Not the official OKF plugin.",
   "author": {
     "name": "ekar.is",

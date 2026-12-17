@@ -4,6 +4,68 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this plugin tracks the
 OKF spec version it supports.
 
+## [0.14.0] - 2026-12-17
+
+### Changed
+- **Frontmatter is parsed as YAML 1.2, as OKF v0.3 §4 requires.** The scripts
+  move from PyYAML, which reads YAML 1.1, to `ruamel.yaml` with a strict
+  core-schema resolver (`docs/adr/0001-yaml-1-2-parser.md`). Some existing
+  frontmatter now reads differently, in all three tools:
+  - `yes`, `no`, `on` and `off` are strings, not booleans. A concept with
+    `type: yes` is now a concept instead of a skipped file, and `status: off` is
+    an unknown status instead of `False`.
+  - `010` is 10, not 8. `1:20` and `1_000` are strings, not numbers.
+  - `<<` is an ordinary key, not a merge of another mapping.
+  - Native dates and date-times still parse, because §5 requires it.
+  - Without `uv`, install `ruamel.yaml` instead of `pyyaml`.
+- **No errors is the done-gate.** The `okf` and `backfill` skills and the
+  `CLAUDE-okf.md` template no longer make `--strict` the check before finishing.
+  Under `--strict` a `README.md` non-concept or a link to a concept not yet
+  written failed the run, though §3.2 and §6.1 allow both. `--strict` stays
+  available for projects that want warnings to fail.
+- **The trust rule in `templates/CLAUDE-okf.md` counts only current reviews**
+  (§5.3), and also flags an unknown `status` and an unparseable `stale_after`.
+- **SHOULDs read as SHOULDs.** The `okf` skill no longer presents "no custom
+  tags" and "a footnote label matches a `sources[].id`" as hard rules, and labels
+  the append-only `log.md` as an okf-skills convention.
+
+### Added
+- **A warning for a raw space in a path field** (§6: a reserved character MUST
+  be percent-encoded).
+- **`tests/test_conformance_parity.py` runs in `make test` and CI.**
+- **A weekly `spec-watch` workflow** compares the vendored `SPEC.md` with
+  upstream main, since upstream publishes no releases or tags.
+- **`GLOSSARY.md`** defines what "supports OKF vX" means: each Validator,
+  Consumer and Producer passes its role's test against the vendored spec.
+
+### Fixed
+- **A footnote with no `sources` at all is now flagged** (§5.1). The check
+  used to stop before reaching the footnotes.
+- **The v0.1 `timestamp` fallback applies only to bundles that declare 0.2 or
+  no version** (§12.1). In a v0.3 bundle a stray `timestamp` could turn a
+  human-reviewed concept into an unverified one in the MCP server and the
+  visualizer.
+- **Path fields are matched case-sensitively on every filesystem** (§6). On
+  macOS, `superseded_by: orders.md` passed when only `Orders.md` existed.
+- **The MCP server's `read_concept` refuses dot-paths** (§3.2 rule 4) and
+  wrong-case ids.
+- **The visualizer drops a `sources` entry that has no `resource`** (§5.1,
+  §11.2 rule 3) instead of showing it.
+- **`templates/log.md` links resolve from a `log.md` in any directory**: they
+  use the rooted `/path` form.
+
+### Known gaps
+Left out on purpose, because none of them changes whether a bundle is
+conformant:
+- Warnings for SHOULD-level rules: a computation with no fence or more than one
+  (§10.3), no root `index.md` (§8.1), unquoted values that look like booleans or
+  numbers (§4), a date-only `generated.at` (§5), and a `log.md` that is not
+  newest-first (§9).
+- A raw space in a body link. CommonMark does not read `[x](a b.md)` as a link,
+  and `[x](<a b.md>)` links are not yet read by any of the three tools.
+- Custom YAML tags are still an error, as in upstream's validator, although §4
+  only says SHOULD NOT.
+
 ## [0.13.0] - 2026-11-26
 
 ### Changed
