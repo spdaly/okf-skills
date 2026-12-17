@@ -452,7 +452,10 @@ def concept_path(bundle: Path, concept_id: str) -> Path:
         raise ToolError(f"no OKF bundle at {bundle}; set OKF_BUNDLE to one")
     root = bundle.resolve()
     p = (root / f"{concept_id.strip().lstrip('/')}.md").resolve()
-    if not p.is_relative_to(root) or not p.is_file():
+    # §3.2 rule 4: a path starting with `.` is not part of the bundle. §6: ids are
+    # case-sensitive, even on a filesystem that is not.
+    if (not p.is_relative_to(root) or not p.is_file() or not exists_exact(p, root)
+            or any(part.startswith(".") for part in p.relative_to(root).parts)):
         raise ToolError(f"no such concept: {concept_id}")
     return p
 
