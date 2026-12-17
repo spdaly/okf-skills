@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pyyaml>=6,<7"]
+# dependencies = ["ruamel.yaml>=0.18,<0.20"]
 # ///
 """Scaffold a conformant starter Open Knowledge Format (OKF) v0.3 bundle.
 
@@ -17,11 +17,12 @@ Run:  uv run scripts/okf_init.py <target-dir> [--title "..."] [--force]
 from __future__ import annotations
 
 import argparse
+import io
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-import yaml
+from ruamel.yaml import YAML
 
 OKF_VERSION = "0.3"
 STARTER_CONCEPT = "getting-started.md"
@@ -35,7 +36,12 @@ def humanize(name: str) -> str:
 
 
 def frontmatter(meta: dict) -> str:
-    return "---\n" + yaml.safe_dump(meta, sort_keys=False, allow_unicode=True) + "---\n"
+    dumper = YAML(typ="safe", pure=True)
+    dumper.default_flow_style = False
+    dumper.sort_base_mapping_type_on_output = False  # keep the order written here
+    out = io.StringIO()
+    dumper.dump(meta, out)
+    return "---\n" + out.getvalue() + "---\n"
 
 
 def build_index(title: str) -> str:

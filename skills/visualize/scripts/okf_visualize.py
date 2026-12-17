@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pyyaml>=6,<7"]
+# dependencies = ["ruamel.yaml>=0.18,<0.20"]
 # ///
 """Render an Open Knowledge Format (OKF) bundle as a single self-contained,
 interactive HTML graph (`viz.html`). No backend, no install on the viewing side,
@@ -29,7 +29,9 @@ import urllib.parse
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-import yaml
+from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
+from ruamel.yaml.resolver import BaseResolver
 
 RESERVED = {"index.md", "log.md"}
 # Force (cose) layout froze the page for ~32 s at ~2k concepts (measured in
@@ -79,27 +81,40 @@ STATUS_VALUES = {"draft", "stable", "deprecated"}
 CURRENT_STATUS = {"draft", "stable"}
 
 
-class UniqueKeyLoader(yaml.SafeLoader):
-    """SafeLoader that rejects duplicate mapping keys at every level (§4, YAML 1.2).
-    PyYAML would keep the last value, so a strict reader and this one would see
-    different frontmatter."""
+class CoreResolver(BaseResolver):
+    """§4: the YAML 1.2 core schema, plus the timestamp type §5 says consumers MUST
+    accept. Nothing else: `yes` and `off` stay strings, `010` is 10, `1_000` and
+    `1:20` are strings, `<<` is a plain key, and a `%YAML 1.1` directive changes
+    nothing (docs/adr/0001-yaml-1-2-parser.md)."""
 
-    def construct_mapping(self, node, deep=False):
-        if isinstance(node, yaml.MappingNode):
-            seen = set()
-            for key_node, _ in node.value:
-                if key_node.tag == "tag:yaml.org,2002:merge":
-                    continue  # `<<` is expanded by the parent class, not a real key
-                key = self.construct_object(key_node, deep=True)
-                try:
-                    duplicate = key in seen
-                    seen.add(key)
-                except TypeError:
-                    break  # unhashable key: the parent class reports it
-                if duplicate:
-                    raise yaml.constructor.ConstructorError(
-                        None, None, "duplicate key", key_node.start_mark)
-        return super().construct_mapping(node, deep=deep)
+    def __init__(self, version=None, loader=None):
+        super().__init__(loader)
+
+    @property
+    def processing_version(self):
+        return (1, 2)
+
+
+for _tag, _first, _pattern in (
+    ("bool", "tTfF", r"true|True|TRUE|false|False|FALSE"),
+    ("int", "-+0123456789", r"[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+"),
+    ("float", "-+.0123456789", (r"[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?"
+                                r"|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN)")),
+    ("null", ["~", "n", "N", ""], r"~|null|Null|NULL|"),
+    ("timestamp", "0123456789", (r"[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}"
+                                 r"(?:[Tt]|[ \t]+)[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]*)?"
+                                 r"(?:[ \t]*(?:Z|[-+][0-9]{1,2}(?::[0-9]{2})?))?")),
+):
+    CoreResolver.add_implicit_resolver_base(f"tag:yaml.org,2002:{_tag}",
+                                            re.compile(f"^(?:{_pattern})$"), list(_first))
+
+
+def load_yaml(raw: str):
+    """Parse one frontmatter block. Pure Python: ruamel's C loader reads YAML 1.1.
+    Duplicate keys raise, at every level (§4)."""
+    parser = YAML(typ="safe", pure=True)
+    parser.Resolver = CoreResolver
+    return parser.load(raw)
 
 
 def split_frontmatter(text: str):
@@ -115,8 +130,8 @@ def split_frontmatter(text: str):
     for i in range(1, len(lines)):
         if lines[i].rstrip() == "---":
             try:
-                meta = yaml.load("".join(lines[1:i]), Loader=UniqueKeyLoader)
-            except (yaml.YAMLError, ValueError, RecursionError):
+                meta = load_yaml("".join(lines[1:i]))
+            except (YAMLError, ValueError, RecursionError):
                 return None, "".join(lines[i + 1:])
             if meta is None:
                 meta = {}
@@ -183,7 +198,7 @@ def tag_list(meta: dict) -> list[str]:
 
 def parse_instant(v) -> datetime | None:
     """§5 Timestamps as an aware UTC instant, None when invalid. A date-only value
-    is the start of that day in UTC, a date-time needs an offset. PyYAML hands
+    is the start of that day in UTC, a date-time needs an offset. The parser hands
     over date/datetime objects or strings, so all of them are accepted. The regex
     comes first: `fromisoformat` alone takes `+0000`, `+05` and a minute-only time."""
     try:

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["mcp>=2,<3", "pyyaml>=6,<7"]
+# dependencies = ["mcp>=2,<3", "ruamel.yaml>=0.18,<0.20"]
 # ///
 """Cross-tool parity: the validator, the MCP server and the visualizer must read a
 bundle the same way (OKF v0.3 consumer rules).
@@ -152,6 +152,24 @@ class InvalidFrontmatterParity(ParityBase):
             with self.subTest(validator=name):
                 self.assertTrue(self.messages(r, f"{name}.md", "errors"),
                                 f"validator reports no error for {name}.md")
+        with self.subTest(validator="count"):
+            self.assert_validator_count(r)
+
+    def test_yaml_1_2_core_schema(self):
+        """§4: YAML 1.2 core, not 1.1. `yes`/`off` are strings, `010` is 10, `1:20`
+        is a string and `<<` is a plain key, not a merge (docs/adr/0001)."""
+        self.write("yes.md", concept(type_="yes"))
+        self.write("off.md", concept("status: off\n"))
+        self.write("octal.md", concept().replace("title: t", "title: 010"))
+        self.write("sexa.md", concept().replace("title: t", "title: 1:20"))
+        self.write("merge.md", concept("base: &b {status: deprecated}\n<<: *b\n"))
+        r = self.read()
+        self.assertEqual(set(r.mcp), {"yes", "off", "octal", "sexa", "merge"})
+        self.assertEqual(r.mcp["off"]["status"], "off")
+        self.assertFalse(r.mcp["off"]["current"])
+        self.assertEqual(r.mcp["octal"]["title"], "10")
+        self.assertEqual(r.mcp["sexa"]["title"], "1:20")
+        self.assertTrue(r.mcp["merge"]["current"], "`<<` merged a deprecated status in")
         with self.subTest(validator="count"):
             self.assert_validator_count(r)
 

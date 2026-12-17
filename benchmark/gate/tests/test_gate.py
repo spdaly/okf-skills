@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pyyaml>=6,<7"]
+# dependencies = ["pyyaml>=6,<7", "ruamel.yaml>=0.18,<0.20"]
 # ///
 """Tests for the gate benchmark's harness and analysis (#48).
 
