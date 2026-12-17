@@ -293,20 +293,25 @@ def declares_legacy(bundle: Path) -> bool:
     return m is not None and (int(m[1]), int(m[2])) <= (0, 2)
 
 
-def exists_exact(path: Path, root: Path) -> bool:
-    """`path.exists()` with case-sensitive names below `root`: paths are
-    case-sensitive (§6), and a case-insensitive filesystem (macOS, Windows) would
-    otherwise accept `orders.md` for `Orders.md`. `path` is inside `root`."""
-    if not path.exists():
-        return False
-    cur = root
-    try:
-        for name in path.relative_to(root).parts:
-            if name not in os.listdir(cur):
+def exists_exact(rel: str, base: Path) -> bool:
+    """Whether `rel`, a decoded path relative to `base`, exists with every name
+    spelled as written: paths are case-sensitive (§6). Checked before resolving,
+    because `resolve()` rewrites a name to its on-disk case on Windows, and macOS
+    would otherwise accept `orders.md` for `Orders.md`. Like resolution, it reads
+    the normalized path: `x/../b.md` needs no `x/`.
+    shortcut: a leading `..` steps back lexically, not through a symlinked
+    directory; resolve first if a bundle ever needs that."""
+    cur = base
+    for name in Path(os.path.normpath(rel)).parts:
+        if name == "..":
+            cur = cur.parent
+        elif name != ".":
+            try:
+                if name not in os.listdir(cur):
+                    return False
+            except OSError:
                 return False
             cur = cur / name
-    except OSError:
-        return False
     return True
 
 
@@ -329,7 +334,7 @@ def names_bundle_path(value: str, path: Path, bundle: Path, legacy: bool) -> boo
             cand = (base / t).resolve()
         except (OSError, RuntimeError):  # a symlink loop
             return False
-        return cand.is_relative_to(root) and cand.is_file() and exists_exact(cand, root)
+        return cand.is_relative_to(root) and cand.is_file() and exists_exact(t, base)
 
     return bool(t) and (is_file(path.parent) or (legacy and is_file(root)))
 
@@ -373,7 +378,7 @@ def resolve(target: str, path: Path, bundle: Path, legacy: bool = False) -> str 
     if t.startswith("/"):
         return at(root)
     local = at(path.parent)
-    if legacy and local is not None and not exists_exact(root / f"{local}.md", root):
+    if legacy and local is not None and not exists_exact(t, path.parent):
         return at(root)
     return local
 
