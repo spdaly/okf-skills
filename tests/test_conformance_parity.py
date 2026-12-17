@@ -253,6 +253,19 @@ class TimestampParity(ParityBase):
                       if any("stale_after" in m and "§5" in m for m in self.messages(r, f"{name}.md"))}
             self.assertEqual(warned, set(self.INVALID))
 
+    def test_v01_timestamp_counts_only_in_a_legacy_bundle(self):
+        """§5.3 with §12.1: with `generated` absent every review is current, unless
+        a legacy bundle's v0.1 `timestamp` stands in for `generated.at`."""
+        meta = 'verified: [{by: "human:a", at: "2026-01-01"}]\ntimestamp: "2026-06-01"\n'
+        self.write("c.md", concept(meta))
+        for index, tier in ((V03, "human-reviewed"),
+                            ('---\nokf_version: "0.2"\n---\n\n# b\n', "unverified")):
+            with self.subTest(index=index):
+                self.write("index.md", index)
+                r = self.read()
+                self.assertEqual(r.mcp["c"]["tier"], tier)
+                self.assertEqual(bool(r.viz["c"]["generated"]), tier == "unverified")
+
     def test_native_out_of_range_instant(self):
         self.write("c.md", concept("stale_after: 0001-01-01T00:00:00+05:00\n"))
         r = self.read()

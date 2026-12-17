@@ -206,14 +206,15 @@ def is_absent(v) -> bool:
     return v is None or v == "" or v == [] or v == {}
 
 
-def trust(meta: dict) -> tuple[str, list[dict]]:
+def trust(meta: dict, legacy: bool) -> tuple[str, list[dict]]:
     """§5.3 trust tier plus every verification event with `by` and `at`, each
     flagged `current`. Only current events count, so an agent rewrite after a
     human review drops the tier back down. A v0.1 `timestamp` stands in for
-    `generated.at` only when `generated` is absent (Appendix B)."""
+    `generated.at` only when `generated` is absent (Appendix B), and only in a
+    `legacy` bundle (§12.1): in v0.3 it is an unknown key with no meaning."""
     gen = meta.get("generated")
     if is_absent(gen):
-        raw = meta.get("timestamp")
+        raw = meta.get("timestamp") if legacy else None
     else:
         raw = gen.get("at") if isinstance(gen, dict) else None
     # §5.3 defines only the absent-`generated` case. A `generated` without `at`
@@ -404,7 +405,7 @@ def edges(snap: Snapshot, path: Path, meta: dict, body: str) -> set[str]:
 
 
 def card(cid: str, path: Path, meta: dict, snap: Snapshot) -> dict:
-    tier, _events = trust(meta)
+    tier, _events = trust(meta, snap.legacy)
     status, current = lifecycle(meta)
     raw_sup, title = meta.get("superseded_by"), meta.get("title")
     sup = raw_sup.strip() if isinstance(raw_sup, str) else "" if is_absent(raw_sup) else shown(raw_sup)

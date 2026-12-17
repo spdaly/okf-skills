@@ -225,14 +225,15 @@ def is_absent(v) -> bool:
     return v is None or v == "" or v == [] or v == {}
 
 
-def trust(meta: dict) -> tuple[str, list[dict]]:
+def trust(meta: dict, legacy: bool) -> tuple[str, list[dict]]:
     """§5.3 trust tier plus every verification event with `by` and `at`, each
     flagged `current`. Only current events count, so an agent rewrite after a
     human review drops the tier back down. A v0.1 `timestamp` stands in for
-    `generated.at` only when `generated` is absent (Appendix B)."""
+    `generated.at` only when `generated` is absent (Appendix B), and only in a
+    `legacy` bundle (§12.1): in v0.3 it is an unknown key with no meaning."""
     gen = meta.get("generated")
     if is_absent(gen):
-        raw = meta.get("timestamp")
+        raw = meta.get("timestamp") if legacy else None
     else:
         raw = gen.get("at") if isinstance(gen, dict) else None
     # §5.3 defines only the absent-`generated` case. A `generated` without `at`
@@ -424,13 +425,13 @@ def read_sources(meta: dict, path: Path, bundle: Path, ids: set[str], legacy: bo
     return out
 
 
-def read_generated(meta: dict):
+def read_generated(meta: dict, legacy: bool):
     """§5.2 `generated`, falling back to a v0.1 `timestamp` only when `generated`
-    is absent (Appendix B), the same rule `trust` applies."""
+    is absent in a legacy bundle (Appendix B, §12.1), the same rule `trust` applies."""
     gen = meta.get("generated")
     if isinstance(gen, dict):
         return {"by": shown(gen.get("by")), "at": shown(gen.get("at"))}
-    if is_absent(gen) and not is_absent(meta.get("timestamp")):
+    if legacy and is_absent(gen) and not is_absent(meta.get("timestamp")):
         return {"by": "", "at": shown(meta["timestamp"])}
     return None
 
@@ -444,7 +445,7 @@ def build(bundle: Path):
     legacy = declares_legacy(bundle)
     for cid, p, meta, raw_body in items:
         body = raw_body.strip()
-        tier, events = trust(meta)
+        tier, events = trust(meta, legacy)
         status, current = lifecycle(meta)
         raw_sup, title, raw_status = meta.get("superseded_by"), meta.get("title"), meta.get("status")
         sup = raw_sup.strip() if isinstance(raw_sup, str) else "" if is_absent(raw_sup) else shown(raw_sup)
@@ -469,7 +470,7 @@ def build(bundle: Path):
             "stale_at": stale_at(meta),
             # §5.3: the tier and the events, each flagged `current`
             "tier": tier,
-            "generated": read_generated(meta),
+            "generated": read_generated(meta, legacy),
             "verified": events,
             "sources": sources,
             "body": body[:8000],
@@ -607,8 +608,8 @@ function badges(n){const out=[`<span class="badge ${TIER_CLS[n.tier]||'t-unverif
  if(n.state==='deprecated')out.push('<span class="badge b-deprecated">deprecated</span>');
  if(n.state==='unknown')out.push(`<span class="badge b-unknown">status: ${esc(n.status)}</span>`);
  return `<div class="badges">${out.join('')}</div>`;}
-// OKF v0.3 trust (§5.2) + lifecycle (§5.4/§5.5). A v0.1 `timestamp` arrives here
-// as generated.at with an empty `by`, so legacy bundles still show a date. An event
+// OKF v0.3 trust (§5.2) + lifecycle (§5.4/§5.5). In a legacy bundle a v0.1 `timestamp`
+// arrives here as generated.at with an empty `by`, so it still shows a date. An event
 // older than generated.at stays listed as history, never counted in the tier (§5.3).
 function metaBlock(n){const g=n.generated||{},rows=[];
  if(n.status)rows.push(`<div>status <b>${esc(n.status)}</b></div>`);
