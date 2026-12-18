@@ -5,7 +5,7 @@ description: Read-only MCP server over a bundle, exposing search_concepts, read_
 resource: https://github.com/ekar-is/okf-skills/blob/main/servers/okf_mcp.py
 tags: [python, mcp, consumer]
 status: stable
-generated: { by: "claude/opus-5.5", at: "2026-11-26T00:00:00Z" }
+generated: { by: "claude/opus-5.5", at: "2026-12-17T00:00:00Z" }
 ---
 
 # Overview
@@ -61,7 +61,7 @@ resolved and rejected unless it lands under the bundle root.
   there is no lockfile: `uv run` resolves afresh on every user's machine, so an
   unbounded 3.0 would break every install the day it shipped. Dependabot does
   not read PEP 723 blocks, so moving to a new major is a deliberate bump (the
-  same holds for `pyyaml>=6,<7` in every shipped script), enforced by
+  same holds for `ruamel.yaml>=0.18,<0.20` in every shipped script), enforced by
   `tests/test_supply_chain.py`.
 * The handshake's `serverInfo.version` is read from `.claude-plugin/plugin.json`
   at startup, never restated here, so a release cannot leave the two disagreeing.

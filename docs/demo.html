@@ -122,8 +122,8 @@ function badges(n){const out=[`<span class="badge ${TIER_CLS[n.tier]||'t-unverif
  if(n.state==='deprecated')out.push('<span class="badge b-deprecated">deprecated</span>');
  if(n.state==='unknown')out.push(`<span class="badge b-unknown">status: ${esc(n.status)}</span>`);
  return `<div class="badges">${out.join('')}</div>`;}
-// OKF v0.3 trust (§5.2) + lifecycle (§5.4/§5.5). A v0.1 `timestamp` arrives here
-// as generated.at with an empty `by`, so legacy bundles still show a date. An event
+// OKF v0.3 trust (§5.2) + lifecycle (§5.4/§5.5). In a legacy bundle a v0.1 `timestamp`
+// arrives here as generated.at with an empty `by`, so it still shows a date. An event
 // older than generated.at stays listed as history, never counted in the tier (§5.3).
 function metaBlock(n){const g=n.generated||{},rows=[];
  if(n.status)rows.push(`<div>status <b>${esc(n.status)}</b></div>`);

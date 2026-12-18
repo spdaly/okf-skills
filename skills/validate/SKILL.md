@@ -23,7 +23,7 @@ uv run "${CLAUDE_SKILL_DIR}/scripts/okf_validate.py" $ARGUMENTS
 If `uv` is unavailable, fall back to:
 
 ```bash
-python3 -m pip install --quiet pyyaml && \
+python3 -m pip install --quiet ruamel.yaml && \
 python3 "${CLAUDE_SKILL_DIR}/scripts/okf_validate.py" $ARGUMENTS
 ```
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["mcp>=2,<3", "pyyaml>=6,<7"]
+# dependencies = ["mcp>=2,<3", "ruamel.yaml>=0.18,<0.20"]
 # ///
 """Unit tests for okf_mcp.py, the read-only MCP server (issue #41).
 
@@ -96,6 +96,13 @@ class ServerTest(unittest.TestCase):
             call(self.mcp, "read_concept", concept_id="../../etc/passwd")
         with self.assertRaisesRegex(ToolError, "no such concept"):
             call(self.mcp, "read_concept", concept_id="decisions/nope")
+
+    def test_read_refuses_dot_paths_and_wrong_case(self):
+        # §3.2 rule 4: `.hidden/` is not part of the bundle; §6: ids are case-sensitive
+        write(self.bundle, ".hidden/x.md", "---\ntype: Note\n---\nsecret\n")
+        for cid in (".hidden/x", "decisions/ALPHA"):
+            with self.subTest(cid=cid), self.assertRaisesRegex(ToolError, "no such concept"):
+                call(self.mcp, "read_concept", concept_id=cid)
 
     def test_neighbors_both_directions_and_no_external_links(self):
         alpha = call(self.mcp, "get_neighbors", concept_id="decisions/alpha")

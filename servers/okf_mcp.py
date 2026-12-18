@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["mcp>=2,<3", "pyyaml>=6,<7"]
+# dependencies = ["mcp>=2,<3", "ruamel.yaml>=0.18,<0.20"]
 # ///
 """Read-only MCP server over an Open Knowledge Format (OKF) bundle.
 
@@ -33,9 +33,11 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
-import yaml
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
+from ruamel.yaml.resolver import BaseResolver
 
 RESERVED = {"index.md", "log.md"}
 # --- shared OKF consumer rules: keep identical in servers/okf_mcp.py and skills/visualize/scripts/okf_visualize.py ---
@@ -60,27 +62,40 @@ STATUS_VALUES = {"draft", "stable", "deprecated"}
 CURRENT_STATUS = {"draft", "stable"}
 
 
-class UniqueKeyLoader(yaml.SafeLoader):
-    """SafeLoader that rejects duplicate mapping keys at every level (§4, YAML 1.2).
-    PyYAML would keep the last value, so a strict reader and this one would see
-    different frontmatter."""
+class CoreResolver(BaseResolver):
+    """§4: the YAML 1.2 core schema, plus the timestamp type §5 says consumers MUST
+    accept. Nothing else: `yes` and `off` stay strings, `010` is 10, `1_000` and
+    `1:20` are strings, `<<` is a plain key, and a `%YAML 1.1` directive changes
+    nothing (docs/adr/0001-yaml-1-2-parser.md)."""
 
-    def construct_mapping(self, node, deep=False):
-        if isinstance(node, yaml.MappingNode):
-            seen = set()
-            for key_node, _ in node.value:
-                if key_node.tag == "tag:yaml.org,2002:merge":
-                    continue  # `<<` is expanded by the parent class, not a real key
-                key = self.construct_object(key_node, deep=True)
-                try:
-                    duplicate = key in seen
-                    seen.add(key)
-                except TypeError:
-                    break  # unhashable key: the parent class reports it
-                if duplicate:
-                    raise yaml.constructor.ConstructorError(
-                        None, None, "duplicate key", key_node.start_mark)
-        return super().construct_mapping(node, deep=deep)
+    def __init__(self, version=None, loader=None):
+        super().__init__(loader)
+
+    @property
+    def processing_version(self):
+        return (1, 2)
+
+
+for _tag, _first, _pattern in (
+    ("bool", "tTfF", r"true|True|TRUE|false|False|FALSE"),
+    ("int", "-+0123456789", r"[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+"),
+    ("float", "-+.0123456789", (r"[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?"
+                                r"|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN)")),
+    ("null", ["~", "n", "N", ""], r"~|null|Null|NULL|"),
+    ("timestamp", "0123456789", (r"[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}"
+                                 r"(?:[Tt]|[ \t]+)[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]*)?"
+                                 r"(?:[ \t]*(?:Z|[-+][0-9]{1,2}(?::[0-9]{2})?))?")),
+):
+    CoreResolver.add_implicit_resolver_base(f"tag:yaml.org,2002:{_tag}",
+                                            re.compile(f"^(?:{_pattern})$"), list(_first))
+
+
+def load_yaml(raw: str):
+    """Parse one frontmatter block. Pure Python: ruamel's C loader reads YAML 1.1.
+    Duplicate keys raise, at every level (§4)."""
+    parser = YAML(typ="safe", pure=True)
+    parser.Resolver = CoreResolver
+    return parser.load(raw)
 
 
 def split_frontmatter(text: str):
@@ -96,8 +111,8 @@ def split_frontmatter(text: str):
     for i in range(1, len(lines)):
         if lines[i].rstrip() == "---":
             try:
-                meta = yaml.load("".join(lines[1:i]), Loader=UniqueKeyLoader)
-            except (yaml.YAMLError, ValueError, RecursionError):
+                meta = load_yaml("".join(lines[1:i]))
+            except (YAMLError, ValueError, RecursionError):
                 return None, "".join(lines[i + 1:])
             if meta is None:
                 meta = {}
@@ -164,7 +179,7 @@ def tag_list(meta: dict) -> list[str]:
 
 def parse_instant(v) -> datetime | None:
     """§5 Timestamps as an aware UTC instant, None when invalid. A date-only value
-    is the start of that day in UTC, a date-time needs an offset. PyYAML hands
+    is the start of that day in UTC, a date-time needs an offset. The parser hands
     over date/datetime objects or strings, so all of them are accepted. The regex
     comes first: `fromisoformat` alone takes `+0000`, `+05` and a minute-only time."""
     try:
@@ -191,14 +206,15 @@ def is_absent(v) -> bool:
     return v is None or v == "" or v == [] or v == {}
 
 
-def trust(meta: dict) -> tuple[str, list[dict]]:
+def trust(meta: dict, legacy: bool) -> tuple[str, list[dict]]:
     """§5.3 trust tier plus every verification event with `by` and `at`, each
     flagged `current`. Only current events count, so an agent rewrite after a
     human review drops the tier back down. A v0.1 `timestamp` stands in for
-    `generated.at` only when `generated` is absent (Appendix B)."""
+    `generated.at` only when `generated` is absent (Appendix B), and only in a
+    `legacy` bundle (§12.1): in v0.3 it is an unknown key with no meaning."""
     gen = meta.get("generated")
     if is_absent(gen):
-        raw = meta.get("timestamp")
+        raw = meta.get("timestamp") if legacy else None
     else:
         raw = gen.get("at") if isinstance(gen, dict) else None
     # §5.3 defines only the absent-`generated` case. A `generated` without `at`
@@ -257,6 +273,28 @@ def declares_legacy(bundle: Path) -> bool:
     return m is not None and (int(m[1]), int(m[2])) <= (0, 2)
 
 
+def exists_exact(rel: str, base: Path) -> bool:
+    """Whether `rel`, a decoded path relative to `base`, exists with every name
+    spelled as written: paths are case-sensitive (§6). Checked before resolving,
+    because `resolve()` rewrites a name to its on-disk case on Windows, and macOS
+    would otherwise accept `orders.md` for `Orders.md`. Like resolution, it reads
+    the normalized path: `x/../b.md` needs no `x/`.
+    shortcut: a leading `..` steps back lexically, not through a symlinked
+    directory; resolve first if a bundle ever needs that."""
+    cur = base
+    for name in Path(os.path.normpath(rel)).parts:
+        if name == "..":
+            cur = cur.parent
+        elif name != ".":
+            try:
+                if name not in os.listdir(cur):
+                    return False
+            except OSError:
+                return False
+            cur = cur / name
+    return True
+
+
 def names_bundle_path(value: str, path: Path, bundle: Path, legacy: bool) -> bool:
     """Whether a `resource` / `sources[].resource` value is a bundle path. Both may
     be a scope descriptor or an opaque identifier instead (§4.1, §6.2), such as
@@ -276,7 +314,7 @@ def names_bundle_path(value: str, path: Path, bundle: Path, legacy: bool) -> boo
             cand = (base / t).resolve()
         except (OSError, RuntimeError):  # a symlink loop
             return False
-        return cand.is_relative_to(root) and cand.is_file()
+        return cand.is_relative_to(root) and cand.is_file() and exists_exact(t, base)
 
     return bool(t) and (is_file(path.parent) or (legacy and is_file(root)))
 
@@ -320,7 +358,7 @@ def resolve(target: str, path: Path, bundle: Path, legacy: bool = False) -> str 
     if t.startswith("/"):
         return at(root)
     local = at(path.parent)
-    if legacy and local is not None and not (root / f"{local}.md").exists():
+    if legacy and local is not None and not exists_exact(t, path.parent):
         return at(root)
     return local
 
@@ -389,7 +427,7 @@ def edges(snap: Snapshot, path: Path, meta: dict, body: str) -> set[str]:
 
 
 def card(cid: str, path: Path, meta: dict, snap: Snapshot) -> dict:
-    tier, _events = trust(meta)
+    tier, _events = trust(meta, snap.legacy)
     status, current = lifecycle(meta)
     raw_sup, title = meta.get("superseded_by"), meta.get("title")
     sup = raw_sup.strip() if isinstance(raw_sup, str) else "" if is_absent(raw_sup) else shown(raw_sup)
@@ -418,8 +456,12 @@ def concept_path(bundle: Path, concept_id: str) -> Path:
     if not bundle.is_dir():
         raise ToolError(f"no OKF bundle at {bundle}; set OKF_BUNDLE to one")
     root = bundle.resolve()
-    p = (root / f"{concept_id.strip().lstrip('/')}.md").resolve()
-    if not p.is_relative_to(root) or not p.is_file():
+    rel = f"{concept_id.strip().lstrip('/')}.md"
+    p = (root / rel).resolve()
+    # §3.2 rule 4: a path starting with `.` is not part of the bundle. §6: ids are
+    # case-sensitive, even on a filesystem that is not.
+    if (not p.is_relative_to(root) or not p.is_file() or not exists_exact(rel, root)
+            or any(part.startswith(".") for part in p.relative_to(root).parts)):
         raise ToolError(f"no such concept: {concept_id}")
     return p
 

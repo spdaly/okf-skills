@@ -29,8 +29,8 @@ and the source of truth for every rule below.
 ## The hard rules
 
 A bundle is conformant (§11.1) when every frontmatter block parses as a YAML
-mapping (no duplicate keys, no custom tags) and the reserved files follow §8
-and §9. A **concept** is a non-reserved `.md` file with a **non-empty `type`**
+mapping with no duplicate keys, and the reserved files follow §8 and §9. Avoid
+custom YAML tags: OKF says SHOULD NOT, and the validator rejects them. A **concept** is a non-reserved `.md` file with a **non-empty `type`**
 (§3.2). A `.md` without frontmatter or `type` (a `README.md`, a `SKILL.md`) is
 not a concept: consumers skip it and the validator warns. Files and directories
 starting with `.` are not part of the bundle. Everything else is soft guidance.
@@ -71,8 +71,8 @@ broken links, never reject a bundle over them.
   `log.md`: a bundle **created**, a concept **deprecated** or retired, one
   concept **superseding** another, concepts **regenerated** after their source
   changed, a **verification** pass. Routine edits to a concept do not get an
-  entry: its `generated` and git already record them. A log is append-only, so
-  never rewrite or drop an existing entry.
+  entry: its `generated` and git already record them. By okf-skills convention
+  a log is append-only: never rewrite or drop an existing entry.
 
 ## The families (all optional, all worth filling)
 
@@ -113,7 +113,8 @@ broken links, never reject a bundle over them.
   and may be a URL, a bundle path, or a scope descriptor. Attribute a specific
   claim with a markdown footnote whose label is the source's `id`:
   `…sharded daily.[^ga4-schema]` plus a `[^ga4-schema]: …` definition. The label
-  is the join key, it must match a `sources[].id`.
+  is the join key and should match a `sources[].id` (§5.1); the validator warns
+  when it does not.
 - **Attestation (§10):** a sanctioned computation is its own concept,
   `type: Attested Computation`, carrying `runtime` (required), `parameters`,
   `executor`, `attester`, and the computation itself under `# Computation` (or a
@@ -201,16 +202,18 @@ is given. Then extend it:
 ## Validation (do this before declaring done)
 
 Never eyeball conformance — run the deterministic checker. Invoke the companion
-**`validate`** skill (`/okf-skills:validate <bundle-dir> --strict`), which ships the
+**`validate`** skill (`/okf-skills:validate <bundle-dir>`), which ships the
 checker. If that skill is not installed, run it directly:
 
 ```bash
-uv run "${CLAUDE_SKILL_DIR}/../validate/scripts/okf_validate.py" <bundle-dir> --strict
+uv run "${CLAUDE_SKILL_DIR}/../validate/scripts/okf_validate.py" <bundle-dir>
 ```
 
-Resolve every `ERROR` (hard §11.1 failures). Under `--strict` warnings also fail
-the run (exit 1), so clear them too; drop `--strict` (or use `--max-warnings N`)
-if you only want §11 conformance gated. A concept with only `type` passes
+Done means no `ERROR` (hard §11.1 failures). Then read the warnings and fix the
+ones that point at a real mistake, but leave the ones the spec allows: a
+`README.md` skipped as a non-concept (§3.2) or a link to a concept not yet
+written (§6.1) is fine. Add `--strict` (or `--max-warnings N`) only if the
+project wants warnings to fail the run too. A concept with only `type` passes
 `--strict`. Add `--lint` if the project wants the okf-skills house style too
 (warnings for a missing `title`, `description`, `tags` or `generated`): it is
 optional and not spec.

@@ -1,0 +1,50 @@
+name: spec-watch
+
+# Weekly: compare the vendored OKF spec with upstream main and open one
+# needs-triage issue when they differ. Upstream ships no releases or tags, so
+# nothing else would tell us. It never runs on a PR, so it never blocks one.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compare SPEC.md with upstream and open an issue on a change
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM: open-knowledge-format/open-knowledge-format
+          VENDORED: skills/okf/reference/SPEC.md
+          TITLE: Upstream OKF SPEC.md has changed
+        run: |
+          set -euo pipefail
+          # The vendored copy starts with a provenance comment; blank lines are ignored.
+          mine=$(awk 'f; /^-->$/{f=1}' "$VENDORED" | grep -v '^$' | sha256sum)
+          theirs=$(gh api "repos/$UPSTREAM/contents/SPEC.md" -H "Accept: application/vnd.github.raw" \
+            | grep -v '^$' | sha256sum)
+          if [ "$mine" = "$theirs" ]; then echo "SPEC.md matches upstream main"; exit 0; fi
+          open=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number --jq 'length')
+          if [ "$open" != "0" ]; then echo "an open issue already tracks this"; exit 0; fi
+          vendored_at=$(sed -n 's/^ *Commit: *//p' "$VENDORED")
+          latest=$(gh api "repos/$UPSTREAM/commits?path=SPEC.md&per_page=1" --jq '.[0].sha')
+          gh issue create --title "$TITLE" --label needs-triage --body "$(cat <<BODY
+          Upstream \`SPEC.md\` no longer matches the vendored copy in \`$VENDORED\`.
+
+          - Vendored: $UPSTREAM@${vendored_at:0:7}
+          - Upstream main: $UPSTREAM@${latest:0:7}
+          - Diff: https://github.com/$UPSTREAM/compare/${vendored_at}...${latest}
+
+          Read the change, decide whether the plugin still supports the spec (see \`GLOSSARY.md\`), then re-vendor it.
+          BODY
+          )"

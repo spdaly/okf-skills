@@ -200,9 +200,10 @@ is billed at the frontier rate on every following turn, and the routing exists t
 
 6. **Validate bundle schema:**
    ```bash
-   uv run "${CLAUDE_SKILL_DIR}/../validate/scripts/okf_validate.py" .okf --strict
+   uv run "${CLAUDE_SKILL_DIR}/../validate/scripts/okf_validate.py" .okf
    ```
-   Fix every error before finishing.
+   Fix every error before finishing. Warnings the spec allows (a link to a
+   concept not yet written, a `README.md` non-concept) can stay.
 
 7. **Report** the resulting bundle:
    - Concept count per directory

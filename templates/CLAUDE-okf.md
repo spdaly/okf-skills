@@ -13,9 +13,10 @@
 This project keeps shared knowledge as an OKF bundle in `.okf/`.
 
 - **Before a task**, if `.okf/` exists, read `.okf/index.md` first and follow
-  links into the concepts relevant to the work. Weigh what you read: a `draft` or
-  `deprecated` `status`, a `stale_after` already past, or no `verified` entry all
-  mean "check before relying on this". Treat broken links as not-yet-written
+  links into the concepts relevant to the work. Weigh what you read: a `draft`,
+  `deprecated` or unknown `status`, a `stale_after` already past or unparseable,
+  or no *current* `verified` event (one at or after `generated.at`) all mean
+  "check before relying on this". Treat broken links as not-yet-written
   knowledge, not errors.
 - **After a change** that affects a documented asset (service, API, schema,
   table, metric, policy, runbook, decision), update the matching concept: refresh its body and
@@ -31,8 +32,10 @@ This project keeps shared knowledge as an OKF bundle in `.okf/`.
   `<producer>/<version>`.
 - **Capturing new knowledge** → use the `/okf-skills:okf` skill (modes: produce,
   maintain, consume).
-- **Before committing** bundle changes → run `/okf-skills:validate .okf --strict` and
-  resolve every error. Add `--lint` if this project also wants the okf-skills
+- **Before committing** bundle changes → run `/okf-skills:validate .okf` and
+  resolve every error. Warnings the spec allows, such as a link to a concept not
+  yet written, can stay; add `--strict` only if this project wants warnings to
+  fail too. Add `--lint` if this project also wants the okf-skills
   house style (missing `title`, `description`, `tags`, `generated`), which is
   optional and not spec.
 

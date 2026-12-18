@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pyyaml>=6,<7"]
+# dependencies = ["ruamel.yaml>=0.18,<0.20"]
 # ///
 """Render an Open Knowledge Format (OKF) bundle as a single self-contained,
 interactive HTML graph (`viz.html`). No backend, no install on the viewing side,
@@ -23,13 +23,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import urllib.parse
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-import yaml
+from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
+from ruamel.yaml.resolver import BaseResolver
 
 RESERVED = {"index.md", "log.md"}
 # Force (cose) layout froze the page for ~32 s at ~2k concepts (measured in
@@ -79,27 +82,40 @@ STATUS_VALUES = {"draft", "stable", "deprecated"}
 CURRENT_STATUS = {"draft", "stable"}
 
 
-class UniqueKeyLoader(yaml.SafeLoader):
-    """SafeLoader that rejects duplicate mapping keys at every level (§4, YAML 1.2).
-    PyYAML would keep the last value, so a strict reader and this one would see
-    different frontmatter."""
+class CoreResolver(BaseResolver):
+    """§4: the YAML 1.2 core schema, plus the timestamp type §5 says consumers MUST
+    accept. Nothing else: `yes` and `off` stay strings, `010` is 10, `1_000` and
+    `1:20` are strings, `<<` is a plain key, and a `%YAML 1.1` directive changes
+    nothing (docs/adr/0001-yaml-1-2-parser.md)."""
 
-    def construct_mapping(self, node, deep=False):
-        if isinstance(node, yaml.MappingNode):
-            seen = set()
-            for key_node, _ in node.value:
-                if key_node.tag == "tag:yaml.org,2002:merge":
-                    continue  # `<<` is expanded by the parent class, not a real key
-                key = self.construct_object(key_node, deep=True)
-                try:
-                    duplicate = key in seen
-                    seen.add(key)
-                except TypeError:
-                    break  # unhashable key: the parent class reports it
-                if duplicate:
-                    raise yaml.constructor.ConstructorError(
-                        None, None, "duplicate key", key_node.start_mark)
-        return super().construct_mapping(node, deep=deep)
+    def __init__(self, version=None, loader=None):
+        super().__init__(loader)
+
+    @property
+    def processing_version(self):
+        return (1, 2)
+
+
+for _tag, _first, _pattern in (
+    ("bool", "tTfF", r"true|True|TRUE|false|False|FALSE"),
+    ("int", "-+0123456789", r"[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+"),
+    ("float", "-+.0123456789", (r"[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?"
+                                r"|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN)")),
+    ("null", ["~", "n", "N", ""], r"~|null|Null|NULL|"),
+    ("timestamp", "0123456789", (r"[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}"
+                                 r"(?:[Tt]|[ \t]+)[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]*)?"
+                                 r"(?:[ \t]*(?:Z|[-+][0-9]{1,2}(?::[0-9]{2})?))?")),
+):
+    CoreResolver.add_implicit_resolver_base(f"tag:yaml.org,2002:{_tag}",
+                                            re.compile(f"^(?:{_pattern})$"), list(_first))
+
+
+def load_yaml(raw: str):
+    """Parse one frontmatter block. Pure Python: ruamel's C loader reads YAML 1.1.
+    Duplicate keys raise, at every level (§4)."""
+    parser = YAML(typ="safe", pure=True)
+    parser.Resolver = CoreResolver
+    return parser.load(raw)
 
 
 def split_frontmatter(text: str):
@@ -115,8 +131,8 @@ def split_frontmatter(text: str):
     for i in range(1, len(lines)):
         if lines[i].rstrip() == "---":
             try:
-                meta = yaml.load("".join(lines[1:i]), Loader=UniqueKeyLoader)
-            except (yaml.YAMLError, ValueError, RecursionError):
+                meta = load_yaml("".join(lines[1:i]))
+            except (YAMLError, ValueError, RecursionError):
                 return None, "".join(lines[i + 1:])
             if meta is None:
                 meta = {}
@@ -183,7 +199,7 @@ def tag_list(meta: dict) -> list[str]:
 
 def parse_instant(v) -> datetime | None:
     """§5 Timestamps as an aware UTC instant, None when invalid. A date-only value
-    is the start of that day in UTC, a date-time needs an offset. PyYAML hands
+    is the start of that day in UTC, a date-time needs an offset. The parser hands
     over date/datetime objects or strings, so all of them are accepted. The regex
     comes first: `fromisoformat` alone takes `+0000`, `+05` and a minute-only time."""
     try:
@@ -210,14 +226,15 @@ def is_absent(v) -> bool:
     return v is None or v == "" or v == [] or v == {}
 
 
-def trust(meta: dict) -> tuple[str, list[dict]]:
+def trust(meta: dict, legacy: bool) -> tuple[str, list[dict]]:
     """§5.3 trust tier plus every verification event with `by` and `at`, each
     flagged `current`. Only current events count, so an agent rewrite after a
     human review drops the tier back down. A v0.1 `timestamp` stands in for
-    `generated.at` only when `generated` is absent (Appendix B)."""
+    `generated.at` only when `generated` is absent (Appendix B), and only in a
+    `legacy` bundle (§12.1): in v0.3 it is an unknown key with no meaning."""
     gen = meta.get("generated")
     if is_absent(gen):
-        raw = meta.get("timestamp")
+        raw = meta.get("timestamp") if legacy else None
     else:
         raw = gen.get("at") if isinstance(gen, dict) else None
     # §5.3 defines only the absent-`generated` case. A `generated` without `at`
@@ -276,6 +293,28 @@ def declares_legacy(bundle: Path) -> bool:
     return m is not None and (int(m[1]), int(m[2])) <= (0, 2)
 
 
+def exists_exact(rel: str, base: Path) -> bool:
+    """Whether `rel`, a decoded path relative to `base`, exists with every name
+    spelled as written: paths are case-sensitive (§6). Checked before resolving,
+    because `resolve()` rewrites a name to its on-disk case on Windows, and macOS
+    would otherwise accept `orders.md` for `Orders.md`. Like resolution, it reads
+    the normalized path: `x/../b.md` needs no `x/`.
+    shortcut: a leading `..` steps back lexically, not through a symlinked
+    directory; resolve first if a bundle ever needs that."""
+    cur = base
+    for name in Path(os.path.normpath(rel)).parts:
+        if name == "..":
+            cur = cur.parent
+        elif name != ".":
+            try:
+                if name not in os.listdir(cur):
+                    return False
+            except OSError:
+                return False
+            cur = cur / name
+    return True
+
+
 def names_bundle_path(value: str, path: Path, bundle: Path, legacy: bool) -> bool:
     """Whether a `resource` / `sources[].resource` value is a bundle path. Both may
     be a scope descriptor or an opaque identifier instead (§4.1, §6.2), such as
@@ -295,7 +334,7 @@ def names_bundle_path(value: str, path: Path, bundle: Path, legacy: bool) -> boo
             cand = (base / t).resolve()
         except (OSError, RuntimeError):  # a symlink loop
             return False
-        return cand.is_relative_to(root) and cand.is_file()
+        return cand.is_relative_to(root) and cand.is_file() and exists_exact(t, base)
 
     return bool(t) and (is_file(path.parent) or (legacy and is_file(root)))
 
@@ -339,7 +378,7 @@ def resolve(target: str, path: Path, bundle: Path, legacy: bool = False) -> str 
     if t.startswith("/"):
         return at(root)
     local = at(path.parent)
-    if legacy and local is not None and not (root / f"{local}.md").exists():
+    if legacy and local is not None and not exists_exact(t, path.parent):
         return at(root)
     return local
 
@@ -388,6 +427,8 @@ def read_sources(meta: dict, path: Path, bundle: Path, ids: set[str], legacy: bo
         if not isinstance(src, dict):
             continue
         raw = src.get("resource")
+        if not scalar_text(raw).strip():
+            continue  # §5.1, §11.2 rule 3: `resource` is required, so the entry is ignored
         resource = raw.strip() if isinstance(raw, str) else ""
         # §5.1: an entry's own `usage_window` overrides the one written once as a
         # sibling of `sources`. A count without its window has no units.
@@ -409,13 +450,13 @@ def read_sources(meta: dict, path: Path, bundle: Path, ids: set[str], legacy: bo
     return out
 
 
-def read_generated(meta: dict):
+def read_generated(meta: dict, legacy: bool):
     """§5.2 `generated`, falling back to a v0.1 `timestamp` only when `generated`
-    is absent (Appendix B), the same rule `trust` applies."""
+    is absent in a legacy bundle (Appendix B, §12.1), the same rule `trust` applies."""
     gen = meta.get("generated")
     if isinstance(gen, dict):
         return {"by": shown(gen.get("by")), "at": shown(gen.get("at"))}
-    if is_absent(gen) and not is_absent(meta.get("timestamp")):
+    if legacy and is_absent(gen) and not is_absent(meta.get("timestamp")):
         return {"by": "", "at": shown(meta["timestamp"])}
     return None
 
@@ -429,7 +470,7 @@ def build(bundle: Path):
     legacy = declares_legacy(bundle)
     for cid, p, meta, raw_body in items:
         body = raw_body.strip()
-        tier, events = trust(meta)
+        tier, events = trust(meta, legacy)
         status, current = lifecycle(meta)
         raw_sup, title, raw_status = meta.get("superseded_by"), meta.get("title"), meta.get("status")
         sup = raw_sup.strip() if isinstance(raw_sup, str) else "" if is_absent(raw_sup) else shown(raw_sup)
@@ -454,7 +495,7 @@ def build(bundle: Path):
             "stale_at": stale_at(meta),
             # §5.3: the tier and the events, each flagged `current`
             "tier": tier,
-            "generated": read_generated(meta),
+            "generated": read_generated(meta, legacy),
             "verified": events,
             "sources": sources,
             "body": body[:8000],
@@ -592,8 +633,8 @@ function badges(n){const out=[`<span class="badge ${TIER_CLS[n.tier]||'t-unverif
  if(n.state==='deprecated')out.push('<span class="badge b-deprecated">deprecated</span>');
  if(n.state==='unknown')out.push(`<span class="badge b-unknown">status: ${esc(n.status)}</span>`);
  return `<div class="badges">${out.join('')}</div>`;}
-// OKF v0.3 trust (§5.2) + lifecycle (§5.4/§5.5). A v0.1 `timestamp` arrives here
-// as generated.at with an empty `by`, so legacy bundles still show a date. An event
+// OKF v0.3 trust (§5.2) + lifecycle (§5.4/§5.5). In a legacy bundle a v0.1 `timestamp`
+// arrives here as generated.at with an empty `by`, so it still shows a date. An event
 // older than generated.at stays listed as history, never counted in the tier (§5.3).
 function metaBlock(n){const g=n.generated||{},rows=[];
  if(n.status)rows.push(`<div>status <b>${esc(n.status)}</b></div>`);

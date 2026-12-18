@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pyyaml>=6,<7"]
+# dependencies = ["ruamel.yaml>=0.18,<0.20"]
 # ///
 """Deterministic conformance checker for Open Knowledge Format (OKF) v0.3.
 
 Implements the §11.1 conformance rules:
   1. Each frontmatter block in a `.md` file under the bundle root parses as a YAML
      mapping (§4). Duplicate keys at any level are rejected (§4), and so is a value
-     PyYAML cannot build (an impossible date, nesting too deep to parse).
+     the YAML parser cannot build (an impossible date, nesting too deep to parse).
   2. Reserved filenames (`index.md`, `log.md`) follow §8 / §9 when present: an
      `index.md` below the bundle root has no frontmatter (§8), a `log.md` has no
      frontmatter and dates every `## ` heading as ISO 8601 `YYYY-MM-DD` (§9).
@@ -46,7 +46,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote
 
-import yaml
+from ruamel.yaml import YAML
+from ruamel.yaml.constructor import DuplicateKeyError
+from ruamel.yaml.error import YAMLError
+from ruamel.yaml.resolver import BaseResolver
 
 OKF_VERSION = "0.3"
 RESERVED = {"index.md", "log.md"}
@@ -184,49 +187,56 @@ def split_frontmatter(text: str) -> tuple[str | None, str]:
     return (None, text) if parts is None else (parts[1], parts[3])
 
 
-class DuplicateKeyError(yaml.constructor.ConstructorError):
-    """A mapping repeats a key. YAML 1.2 requires unique keys (§4)."""
+class CoreResolver(BaseResolver):
+    """§4: the YAML 1.2 core schema, plus the timestamp type §5 says consumers MUST
+    accept. Nothing else: `yes` and `off` stay strings, `010` is 10, `1_000` and
+    `1:20` are strings, `<<` is a plain key, and a `%YAML 1.1` directive changes
+    nothing (docs/adr/0001-yaml-1-2-parser.md)."""
+
+    def __init__(self, version=None, loader=None):
+        super().__init__(loader)
+
+    @property
+    def processing_version(self):
+        return (1, 2)
 
 
-class UniqueKeyLoader(yaml.SafeLoader):
-    """SafeLoader that rejects duplicate mapping keys at every nesting level.
-
-    PyYAML silently keeps the last value, so two readers (one strict, one not)
-    would see different frontmatter. Unknown tags still fail as in `safe_load`.
-    """
-
-    def construct_mapping(self, node, deep=False):
-        if isinstance(node, yaml.MappingNode):
-            seen = set()
-            for key_node, _ in node.value:
-                if key_node.tag == "tag:yaml.org,2002:merge":
-                    continue  # `<<` is expanded by the parent class, not a real key
-                key = self.construct_object(key_node, deep=True)
-                try:
-                    duplicate = key in seen
-                    seen.add(key)
-                except TypeError:
-                    break  # unhashable key: the parent class reports it
-                if duplicate:
-                    raise DuplicateKeyError(None, None, f"duplicate key `{show(key)}`",
-                                            key_node.start_mark)
-        return super().construct_mapping(node, deep=deep)
+for _tag, _first, _pattern in (
+    ("bool", "tTfF", r"true|True|TRUE|false|False|FALSE"),
+    ("int", "-+0123456789", r"[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+"),
+    ("float", "-+.0123456789", (r"[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?"
+                                r"|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN)")),
+    ("null", ["~", "n", "N", ""], r"~|null|Null|NULL|"),
+    ("timestamp", "0123456789", (r"[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}"
+                                 r"(?:[Tt]|[ \t]+)[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]*)?"
+                                 r"(?:[ \t]*(?:Z|[-+][0-9]{1,2}(?::[0-9]{2})?))?")),
+):
+    CoreResolver.add_implicit_resolver_base(f"tag:yaml.org,2002:{_tag}",
+                                            re.compile(f"^(?:{_pattern})$"), list(_first))
 
 
-class ImpossibleValueError(yaml.YAMLError):
+def load_yaml(raw: str):
+    """Parse one frontmatter block. Pure Python: ruamel's C loader reads YAML 1.1.
+    Duplicate keys raise, at every level (§4)."""
+    parser = YAML(typ="safe", pure=True)
+    parser.Resolver = CoreResolver
+    return parser.load(raw)
+
+
+class ImpossibleValueError(YAMLError):
     """A scalar YAML accepts but Python cannot build, such as `2026-02-30` (#63)."""
 
 
 def load_frontmatter(raw: str):
-    """Parse a frontmatter block with duplicate-key detection (§4).
+    """Parse a frontmatter block (§4).
 
-    PyYAML resolves an unquoted `2026-02-30` as a timestamp and then raises a bare
-    ValueError building it, and its composer recurses once per nesting level, so
-    `[[[[...` deep enough raises RecursionError. Re-raised as a YAMLError, every
+    The parser resolves an unquoted `2026-02-30` as a timestamp and then raises a
+    bare ValueError building it, and its composer recurses once per nesting level,
+    so `[[[[...` deep enough raises RecursionError. Re-raised as a YAMLError, every
     caller reports either as a per-file error instead of crashing the run.
     """
     try:
-        return yaml.load(raw, Loader=UniqueKeyLoader)  # a SafeLoader subclass: no arbitrary objects
+        return load_yaml(raw)
     except ValueError as exc:
         raise ImpossibleValueError(f"impossible value: {exc}") from exc
     except RecursionError as exc:
@@ -359,14 +369,36 @@ def path_status(value: str, base_dir: Path, bundle: Path) -> tuple[str, str]:
         target = locate(bundle / decoded.lstrip("/"))
         if target is None:
             return "external", bare
-        return ("ok" if target.exists() else "missing"), bare
+        return ("ok" if exists_exact(decoded.lstrip("/"), bundle) else "missing"), bare
     target = locate(base_dir / decoded)
     if target is None:
         return "external", bare
-    if target.exists():
+    if exists_exact(decoded, base_dir):
         return "ok", bare
     from_root = locate(bundle / decoded)
-    return ("root_only" if from_root is not None and from_root.exists() else "missing"), bare
+    return ("root_only" if from_root is not None and exists_exact(decoded, bundle) else "missing"), bare
+
+
+def exists_exact(rel: str, base: Path) -> bool:
+    """Whether `rel`, a decoded path relative to `base`, exists with every name
+    spelled as written: paths are case-sensitive (§6). Checked before resolving,
+    because `resolve()` rewrites a name to its on-disk case on Windows, and macOS
+    would otherwise accept `orders.md` for `Orders.md`. Like resolution, it reads
+    the normalized path: `x/../b.md` needs no `x/`.
+    shortcut: a leading `..` steps back lexically, not through a symlinked
+    directory; resolve first if a bundle ever needs that."""
+    cur = base
+    for name in Path(os.path.normpath(rel)).parts:
+        if name == "..":
+            cur = cur.parent
+        elif name != ".":
+            try:
+                if name not in os.listdir(cur):
+                    return False
+            except OSError:
+                return False
+            cur = cur / name
+    return True
 
 
 def names_bundle_path(value: str, base_dir: Path, bundle: Path, legacy: bool) -> bool:
@@ -393,7 +425,7 @@ def names_bundle_path(value: str, base_dir: Path, bundle: Path, legacy: bool) ->
             candidate = (base / decoded).resolve()
         except OSError:
             return False
-        return candidate.is_relative_to(root) and candidate.is_file()
+        return candidate.is_relative_to(root) and candidate.is_file() and exists_exact(decoded, base)
 
     return is_file(base_dir) or (legacy and is_file(bundle))
 
@@ -409,7 +441,7 @@ def declared_version(bundle: Path):
         text = (bundle / "index.md").read_text(encoding="utf-8").lstrip("﻿")
         raw, _ = split_frontmatter(text)
         meta = load_frontmatter(raw) if raw is not None else None
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, YAMLError):
         return None
     return meta.get("okf_version") if isinstance(meta, dict) else None
 
@@ -449,7 +481,7 @@ def _read_text(path: Path, rel: str, report: Report) -> str | None:
 def check_timestamp(value, where: str, rel: str, report: Report) -> None:
     """§5 — a timestamp is `YYYY-MM-DD` or a date-time WITH an offset (`Z`/`±HH:MM`).
 
-    PyYAML turns an unquoted one into a native object: a date is a valid date-only
+    The YAML parser turns an unquoted one into a native object: a date is a valid date-only
     value, a datetime is valid only when it carries a timezone.
     """
     if is_empty(value):
@@ -516,6 +548,9 @@ def check_path_field(where: str, value, path: Path, bundle: Path, rel: str,
         return
     if may_be_opaque and not names_bundle_path(value, path.parent, bundle, legacy):
         return
+    if any(ch.isspace() for ch in value.strip()):
+        report.warn(rel, f"§6 `{where}` `{show(value.strip())}` contains a raw space: a path "
+                         f"field is a URI reference, so percent-encode it (`%20`)")
     status, bare = path_status(value, path.parent, bundle)
     if status in ("external", "ok"):
         return
@@ -569,9 +604,9 @@ def check_concept(path: Path, rel: str, bundle: Path, report: Report, *,
     try:
         meta = load_frontmatter(raw)
     except DuplicateKeyError as exc:
-        report.err(rel, f"§4 frontmatter has a {exc.problem} (YAML 1.2 requires unique keys)")
+        report.err(rel, f"§4 frontmatter repeats a key, {exc.problem} (YAML 1.2 requires unique keys)")
         return
-    except yaml.YAMLError as exc:
+    except YAMLError as exc:
         report.err(rel, f"§11.1 frontmatter is not valid YAML: {exc}".replace("\n", " "))
         return
     if meta is None:
@@ -723,12 +758,12 @@ def check_sources(meta: dict, body: str, rel: str, report: Report) -> None:
                          "provenance in the `sources` frontmatter (Appendix B)")
     srcs = meta.get("sources")
     if is_empty(srcs):
-        return
-    if isinstance(srcs, dict):  # §11.2 rule 2: one item is a list of one
+        srcs = []  # no early return: a footnote with no `sources` still names nothing
+    elif isinstance(srcs, dict):  # §11.2 rule 2: one item is a list of one
         srcs = [srcs]
-    if not isinstance(srcs, list):
+    elif not isinstance(srcs, list):
         report.warn(rel, "§5.1 `sources` must be a list of entries")
-        return
+        srcs = []
     ids = set()
     for i, src in enumerate(srcs):
         if not isinstance(src, dict):
@@ -767,7 +802,7 @@ def reserved_block(raw: str) -> tuple[str, dict]:
     """
     try:
         meta = load_frontmatter(raw)
-    except yaml.YAMLError:
+    except YAMLError:
         return "invalid", {}
     if is_empty(meta):
         return "empty", {}
@@ -803,9 +838,9 @@ def check_index(path: Path, rel: str, is_root: bool, report: Report) -> None:
     # §11.1 rule 1 covers every frontmatter block, the root index's included, so a
     # broken one is non-conformant here just as in a concept.
     except DuplicateKeyError as exc:
-        report.err(rel, f"§4 frontmatter has a {exc.problem} (YAML 1.2 requires unique keys)")
+        report.err(rel, f"§4 frontmatter repeats a key, {exc.problem} (YAML 1.2 requires unique keys)")
         return
-    except yaml.YAMLError as exc:
+    except YAMLError as exc:
         report.err(rel, f"§11.1 root index.md frontmatter is not valid YAML: {exc}".replace("\n", " "))
         return
     if meta is None:
@@ -1137,7 +1172,7 @@ def root_prefix_path_fields(raw: str, meta: dict, path: Path,
                "`/` prefix once parsed, so add it by hand")
     try:
         after = load_frontmatter(new_raw)
-    except yaml.YAMLError:
+    except YAMLError:
         return raw, reasons + [refusal]
     changed = {p for p, v in slots if _at(after, p) == "/" + v}
     if isinstance(after, dict) and len(changed) == rewritten \
@@ -1163,7 +1198,7 @@ def hoist_timestamp(raw: str, meta: dict) -> tuple[str, str | None]:
                "parsed, so write `generated: {by, at}` by hand")
     try:
         after = load_frontmatter(hoisted)
-    except yaml.YAMLError:
+    except YAMLError:
         return raw, refusal
     memo: dict = {}
     gen = after.get("generated") if isinstance(after, dict) else None
@@ -1194,10 +1229,10 @@ def migrate_concept(text: str, path: Path, bundle: Path, legacy: bool,
     """Rewrite one concept's v0.1 / v0.2 constructs to v0.3.
 
     Returns (new text or None when nothing changes, refusal reason or None).
-    Textual on purpose: dumping the frontmatter back through PyYAML would flatten
+    Textual on purpose: dumping the frontmatter back through a YAML dumper would flatten
     comments, key order and quoting across every file in the bundle. Each branch
     is guarded on the newer key already being present, so a half-migrated bundle
-    converges instead of growing a duplicate key that PyYAML then refuses to load.
+    converges instead of growing a duplicate key that the parser then refuses to load.
     Only concepts (§3.2) are touched, and the path rewrite only in a legacy bundle,
     where the §12.1 fallback gives a bare value its root-relative meaning.
     """
@@ -1207,7 +1242,7 @@ def migrate_concept(text: str, path: Path, bundle: Path, legacy: bool,
     opener, raw, closer, body = parts
     try:
         meta = load_frontmatter(raw)
-    except yaml.YAMLError:
+    except YAMLError:
         return None, None
     if concept_type(meta) is None:
         return None, None
@@ -1244,7 +1279,7 @@ def migrate_root_index(text: str, bump: bool,
     opener, raw, closer, body = parts
     try:
         meta = load_frontmatter(raw)
-    except yaml.YAMLError:
+    except YAMLError:
         return None, None
     if not isinstance(meta, dict):
         return None, None
@@ -1263,7 +1298,7 @@ def migrate_root_index(text: str, bump: bool,
         return None, None
     try:
         after = load_frontmatter(new_raw)
-    except yaml.YAMLError:
+    except YAMLError:
         after = None
     memo: dict = {}
     ok = isinstance(after, dict) and list(after) == [renames.get(k, k) for k in meta] \
@@ -1313,7 +1348,7 @@ def root_only_path_fields(bundle: Path) -> list[str]:
             text = path.read_text(encoding="utf-8").lstrip("﻿")
             raw, _ = split_frontmatter(text)
             meta = load_frontmatter(raw) if raw is not None else None
-        except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        except (OSError, UnicodeDecodeError, YAMLError):
             continue
         if concept_type(meta) is None:
             continue

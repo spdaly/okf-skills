@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["mcp>=2,<3", "pyyaml>=6,<7"]
+# dependencies = ["mcp>=2,<3", "ruamel.yaml>=0.18,<0.20"]
 # ///
 """Cross-tool parity: the validator, the MCP server and the visualizer must read a
 bundle the same way (OKF v0.3 consumer rules).
@@ -155,6 +155,24 @@ class InvalidFrontmatterParity(ParityBase):
         with self.subTest(validator="count"):
             self.assert_validator_count(r)
 
+    def test_yaml_1_2_core_schema(self):
+        """§4: YAML 1.2 core, not 1.1. `yes`/`off` are strings, `010` is 10, `1:20`
+        is a string and `<<` is a plain key, not a merge (docs/adr/0001)."""
+        self.write("yes.md", concept(type_="yes"))
+        self.write("off.md", concept("status: off\n"))
+        self.write("octal.md", concept().replace("title: t", "title: 010"))
+        self.write("sexa.md", concept().replace("title: t", "title: 1:20"))
+        self.write("merge.md", concept("base: &b {status: deprecated}\n<<: *b\n"))
+        r = self.read()
+        self.assertEqual(set(r.mcp), {"yes", "off", "octal", "sexa", "merge"})
+        self.assertEqual(r.mcp["off"]["status"], "off")
+        self.assertFalse(r.mcp["off"]["current"])
+        self.assertEqual(r.mcp["octal"]["title"], "10")
+        self.assertEqual(r.mcp["sexa"]["title"], "1:20")
+        self.assertTrue(r.mcp["merge"]["current"], "`<<` merged a deprecated status in")
+        with self.subTest(validator="count"):
+            self.assert_validator_count(r)
+
     def test_impossible_date_in_the_root_index(self):
         self.write("index.md", '---\nokf_version: "0.3"\ndecided: 2026-02-30\n---\n\n# b\n')
         self.write("sibling.md", concept())
@@ -235,6 +253,19 @@ class TimestampParity(ParityBase):
                       if any("stale_after" in m and "§5" in m for m in self.messages(r, f"{name}.md"))}
             self.assertEqual(warned, set(self.INVALID))
 
+    def test_v01_timestamp_counts_only_in_a_legacy_bundle(self):
+        """§5.3 with §12.1: with `generated` absent every review is current, unless
+        a legacy bundle's v0.1 `timestamp` stands in for `generated.at`."""
+        meta = 'verified: [{by: "human:a", at: "2026-01-01"}]\ntimestamp: "2026-06-01"\n'
+        self.write("c.md", concept(meta))
+        for index, tier in ((V03, "human-reviewed"),
+                            ('---\nokf_version: "0.2"\n---\n\n# b\n', "unverified")):
+            with self.subTest(index=index):
+                self.write("index.md", index)
+                r = self.read()
+                self.assertEqual(r.mcp["c"]["tier"], tier)
+                self.assertEqual(bool(r.viz["c"]["generated"]), tier == "unverified")
+
     def test_native_out_of_range_instant(self):
         self.write("c.md", concept("stale_after: 0001-01-01T00:00:00+05:00\n"))
         r = self.read()
@@ -285,6 +316,15 @@ class VersionAndResolutionParity(ParityBase):
         self.assertEqual(r.mcp["deep/f"]["superseded_by"], "sibling.md")
         with self.subTest(validator="no path warning"):
             self.assertFalse([m for m in self.messages(r, "deep/f.md") if "§6.2" in m])
+
+    def test_a_source_without_resource_is_ignored(self):
+        """§5.1, §11.2 rule 3: `resource` is required, so the page drops the entry
+        and the validator names it."""
+        self.write("c.md", concept("sources:\n  - {id: a, title: A}\n  - {resource: 'https://x'}\n"))
+        r = self.read()
+        self.assertEqual([x["resource"] for x in r.viz["c"]["sources"]], ["https://x"])
+        with self.subTest(validator="missing resource"):
+            self.assertTrue([m for m in self.messages(r, "c.md") if "required `resource`" in m])
 
     def test_top_level_resource_is_a_path_field(self):
         self.write("t.md", concept())
